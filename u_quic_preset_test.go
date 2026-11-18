@@ -13,10 +13,11 @@ import (
 
 func newUQUICPresetClient(t *testing.T) *UQUICConn {
 	t.Helper()
-	clientConfig := testConfigClient.Clone()
+	clientConfig := testConfig.Clone()
+	clientConfig.MinVersion = VersionTLS13
 	clientConfig.NextProtos = []string{"h3"}
 	client := UQUICClient(&QUICConfig{TLSConfig: clientConfig}, HelloCustom)
-	preset := go127ClientHelloSpec([]SignatureScheme{ECDSAWithP256AndSHA256})
+	preset := quicPresetSpec([]SignatureScheme{ECDSAWithP256AndSHA256, PSSWithSHA256, Ed25519})
 	preset.Extensions = append(preset.Extensions,
 		&ALPNExtension{AlpnProtocols: []string{"h3"}},
 		&QUICTransportParametersExtension{},
@@ -28,7 +29,8 @@ func newUQUICPresetClient(t *testing.T) *UQUICConn {
 }
 
 func newUQUICTestServer() *QUICConn {
-	serverConfig := testConfigServer.Clone()
+	serverConfig := testConfig.Clone()
+	serverConfig.MinVersion = VersionTLS13
 	serverConfig.NextProtos = []string{"h3"}
 	return QUICServer(&QUICConfig{TLSConfig: serverConfig})
 }
@@ -92,7 +94,7 @@ func TestUQUICPresetTransportParameters(t *testing.T) {
 // Canceling the context concurrently with a handshake must not race with
 // UQUICConn methods, as for QUICConn. See https://go.dev/issue/77274.
 func TestUQUICContextCancelation(t *testing.T) {
-	for range 20 {
+	for i := 0; i < 20; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
 		client := newUQUICPresetClient(t)
 		client.SetTransportParameters(nil)
@@ -106,5 +108,19 @@ func TestUQUICContextCancelation(t *testing.T) {
 		})
 		wg.Go(cancel)
 		wg.Wait()
+	}
+}
+
+// quicPresetSpec is a minimal TLS 1.3 ClientHello (upstream's go127ClientHelloSpec).
+func quicPresetSpec(signatureSchemes []SignatureScheme) *ClientHelloSpec {
+	return &ClientHelloSpec{
+		CipherSuites: []uint16{TLS_AES_128_GCM_SHA256},
+		Extensions: []TLSExtension{
+			&SNIExtension{},
+			&SupportedVersionsExtension{Versions: []uint16{VersionTLS13}},
+			&SupportedCurvesExtension{Curves: []CurveID{X25519}},
+			&SignatureAlgorithmsExtension{SupportedSignatureAlgorithms: signatureSchemes},
+			&KeyShareExtension{KeyShares: []KeyShare{{Group: X25519}}},
+		},
 	}
 }

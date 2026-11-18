@@ -60,7 +60,10 @@ func (hs *clientHandshakeStateTLS13) handshake() error {
 	}
 
 	// Consistency check on the presence of a keyShare and its parameters.
-	if hs.keyShareKeys == nil || hs.keyShareKeys.ecdhe == nil || len(hs.hello.keyShares) == 0 {
+	// [uTLS] Private keys are not required here: a uTLS ClientHello may send
+	// hand-written key shares, and establishHandshakeKeys reports clearly
+	// when the server selects one the client holds no key for.
+	if hs.keyShareKeys == nil || len(hs.hello.keyShares) == 0 {
 		return c.sendAlert(alertInternalError)
 	}
 
@@ -608,7 +611,21 @@ func (hs *clientHandshakeStateTLS13) establishHandshakeKeys() error {
 		}
 		ecdhePeerData = hs.serverHello.serverShare.data[:x25519PublicKeySize]
 	}
-	sharedKey, err := getSharedKey(ecdhePeerData, hs.keyShareKeys.ecdhe)
+	// The ClientHello may carry several classical shares (e.g. X25519 and
+	// P-256): use the private key on the curve the server selected.
+	group := hs.serverHello.serverShare.group
+	hybrid := group == X25519MLKEM768 || group == X25519Kyber768Draft00
+	ecdheKey := hs.keyShareKeys.ecdhe
+	if curve, ok := curveForCurveID(group); ok {
+		ecdheKey = hs.keyShareKeys.ecdheForCurve(curve)
+	} else if hybrid && hs.keyShareKeys.mlkemEcdhe != nil && hs.uconn != nil && hs.uconn.clientHelloBuildStatus == BuildByUtls {
+		ecdheKey = hs.keyShareKeys.mlkemEcdhe
+	}
+	if ecdheKey == nil || (hybrid && hs.keyShareKeys.mlkem == nil) {
+		c.sendAlert(alertInternalError)
+		return fmt.Errorf("tls: server selected %v, but %w", group, errMissingKeySharePrivateKey)
+	}
+	sharedKey, err := getSharedKey(ecdhePeerData, ecdheKey)
 	// [uTLS] SECTION END
 	if err != nil {
 		c.sendAlert(alertIllegalParameter)

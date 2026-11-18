@@ -3205,8 +3205,20 @@ func (uconn *UConn) ApplyPreset(p *ClientHelloSpec) error {
 				}
 			}
 		case *KeyShareExtension:
+			// keepClassicalKey stores the private key of a classical share:
+			// the first in Ecdhe and later ones in AdditionalEcdhe, so the
+			// handshake completes whichever offered group the server selects.
 			preferredCurveIsSet := false
 			reusedClassicalKeys := make(map[hybridClassicalReusePair]*ecdh.PrivateKey)
+			keepClassicalKey := func(key *ecdh.PrivateKey) {
+				keys := uconn.HandshakeState.State13.KeyShareKeys
+				if !preferredCurveIsSet {
+					keys.Ecdhe = key
+					preferredCurveIsSet = true
+				} else {
+					keys.AdditionalEcdhe = append(keys.AdditionalEcdhe, key)
+				}
+			}
 			for i := range ext.KeyShares {
 				curveID := ext.KeyShares[i].Group
 				if isGREASEUint16(uint16(curveID)) { // just in case the user set a GREASE value instead of unGREASEd
@@ -3274,11 +3286,7 @@ func (uconn *UConn) ApplyPreset(p *ClientHelloSpec) error {
 						}
 
 						ext.KeyShares[i].Data = reusedKey.PublicKey().Bytes()
-						if !preferredCurveIsSet {
-							// only do this once for the first non-grease curve
-							uconn.HandshakeState.State13.KeyShareKeys.Ecdhe = reusedKey
-							preferredCurveIsSet = true
-						}
+						keepClassicalKey(reusedKey)
 						continue
 					}
 
@@ -3289,11 +3297,7 @@ func (uconn *UConn) ApplyPreset(p *ClientHelloSpec) error {
 					}
 
 					ext.KeyShares[i].Data = ecdheKey.PublicKey().Bytes()
-					if !preferredCurveIsSet {
-						// only do this once for the first non-grease curve
-						uconn.HandshakeState.State13.KeyShareKeys.Ecdhe = ecdheKey
-						preferredCurveIsSet = true
-					}
+					keepClassicalKey(ecdheKey)
 				}
 			}
 		case *SupportedVersionsExtension:

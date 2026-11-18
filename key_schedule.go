@@ -65,9 +65,34 @@ type keySharePrivateKeys struct {
 	ecdhe      *ecdh.PrivateKey
 	mlkem      *mlkem.DecapsulationKey768
 	mlkemEcdhe *ecdh.PrivateKey // [uTLS] seperate ecdhe key for pq keyshare in line with Chrome, instead of reusing ecdhe key like stdlib
+	// [uTLS] additionalEcdhe holds the private keys of classical key shares
+	// offered after the one in ecdhe (e.g. P-256 next to X25519), so the
+	// handshake can complete whichever offered group the server selects.
+	additionalEcdhe []*ecdh.PrivateKey
 }
 
 const x25519PublicKeySize = 32
+
+// [uTLS] SECTION BEGIN
+
+// errMissingKeySharePrivateKey reports that the client holds no private key
+// for the key share the server selected.
+var errMissingKeySharePrivateKey = errors.New("no private key is held for that key share (was its KeyShare.Data set explicitly?)")
+
+// ecdheForCurve returns the classical private key on curve, or nil.
+func (priv *keySharePrivateKeys) ecdheForCurve(curve ecdh.Curve) *ecdh.PrivateKey {
+	if priv.ecdhe != nil && priv.ecdhe.Curve() == curve {
+		return priv.ecdhe
+	}
+	for _, key := range priv.additionalEcdhe {
+		if key != nil && key.Curve() == curve {
+			return key
+		}
+	}
+	return nil
+}
+
+// [uTLS] SECTION END
 
 // generateECDHEKey returns a PrivateKey that implements Diffie-Hellman
 // according to RFC 8446, Section 4.2.8.2.
