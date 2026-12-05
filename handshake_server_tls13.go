@@ -821,9 +821,18 @@ func (hs *serverHandshakeStateTLS13) sendServerParameters() error {
 		encryptedExtensions.earlyData = hs.earlyData
 	}
 
-	if !hs.c.didResume && hs.clientHello.serverName != "" {
+	// [REALITY SECTION BEGINS]
+	// A REALITY server pads each record of its first flight to the length of
+	// the target's (Conn.out.handshakeLen, known once the target's
+	// ChangeCipherSpec came) and cannot make one shorter. The server_name ack
+	// takes 4 bytes the EncryptedExtensions of a target without ALPN and without
+	// the ack do not have, and every authenticated handshake with such a target
+	// failed on a padding of -4. Padded and encrypted, the record looks the same
+	// either way, and clients do not need the ack.
+	if !hs.c.didResume && hs.clientHello.serverName != "" && hs.c.out.handshakeLen[1] == 0 {
 		encryptedExtensions.serverNameAck = true
 	}
+	// [REALITY SECTION ENDS]
 
 	// If client sent ECH extension, but we didn't accept it,
 	// send retry configs, if available.
